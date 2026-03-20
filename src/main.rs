@@ -8,7 +8,7 @@ use axum::{
 use serde::{ Deserialize, Serialize};
 use serde_json::json;
 
-use sqlx::{postgres::PgPoolOptions, PgPool, Pool};
+use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, QueryBuilder};
 
 use tokio::net::TcpListener;
 
@@ -16,7 +16,7 @@ use tokio::net::TcpListener;
 async fn main() {
     dotenv::dotenv().expect("Failed to read .env file");
 
-    let server_address = std::env::var("SERVER_ADDRESS").unwrap_or("127.0.0.1.3000".to_owned());
+    let server_address = std::env::var("SERVER_ADDRESS").unwrap_or("127.0.0.1:3000".to_owned());
     let database_url = std::env::var("DATABASE_URL").expect(" not found in the env file");
 
     let db_pool = PgPoolOptions::new()
@@ -112,22 +112,35 @@ async fn update_task(
     Path(task_id): Path<i32>,
     Json(task): Json<UpdateTaskReq>,
 ) -> Result<(StatusCode, String), (StatusCode, String)> {
-    sqlx::query!(
-        "UPDATE tasks SET name = $2, priority = $3 WHERE task_id = $1",
-        task_id,
-        task.name,
-        task.priority
-    )
-    .execute(&pg_pool)
-    .await
-    .map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "success": false, "message": e.to_string()}).to_string(),
-            )
-    })?;
+    let mut qb : QueryBuilder<Postgres> = QueryBuilder::new("UPDATE tasks SET task_id = ");
+    qb.push_bind(task_id);
 
-    Ok((StatusCode::OK, json!({ "success": true}).to_string()))
+    if let Some(name) = task.name {
+        qb.push(", name = ");
+        qb.push_bind(name);
+    }
+
+    if let Some(priority) = task.priority {
+        qb.push(", priority = ");
+        qb.push_bind(priority);
+    }
+
+    qb.push(" WHERE task_id = ");
+    qb.push_bind(task_id);
+
+    qb.build()
+        .execute(&pg_pool)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "success": false, "message": e.to_string()}).to_string(),
+                )
+        })?;
+
+    Ok((StatusCode::OK, json!({ "success": true }).to_string()))
+
+
 }
 
 async fn delete_task(
